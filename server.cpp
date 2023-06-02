@@ -1,0 +1,159 @@
+#include <sys/socket.h>
+#include <cstring>
+#include <arpa/inet.h>
+#include <sys/epoll.h>
+#include "Poll.hpp"
+#include <unistd.h>
+#include <errno.h>
+#include <sys/un.h>
+
+enum BOOL_RESULT {
+    FALSE,
+    TRUE,
+    UNKNOWN
+};
+
+// 0x16 HANDSHAKE 0x03 0x00 SSL 3.0 (Zeroed out minor for shortcutting)
+const unsigned char TLS_FINGERPRINT[] = { 0x16, 0x03, 0x00 };
+
+// 0x01 CLIENT_HELLO 0x00 because how the hell you got a bigger handshake than record?
+const unsigned char HELLO_FINGERPRINT[] = { 0x01, 0x00 };
+
+/**
+ * Determines if a given socket is pregreeting or SSL handshaking.
+ * 
+ * We also progressively test to do early fails, especially on pregreets that may not contain enough bytes.
+ * 
+ * @return Not a handshake
+ */
+BOOL_RESULT isPregreet(int fd) {
+    unsigned char header[10];
+    size_t recved = recv(fd, header, sizeof(header), MSG_PEEK);
+    if (recved < 3) // Minimum to do any tests
+        return BOOL_RESULT::UNKNOWN;
+
+    header[2] = 0x00; // Zero out the minor version to shortcut comparisons.
+
+    // Quickly match first 3 bytes
+    if (memcmp(header, TLS_FINGERPRINT, sizeof(TLS_FINGERPRINT)) != 0)
+        return BOOL_RESULT::TRUE;
+
+    if (recved < 7) // Minimum to continue
+        return BOOL_RESULT::UNKNOWN;
+
+    // Quickly match more of the header
+    if (memcmp(header + 5, HELLO_FINGERPRINT, sizeof(HELLO_FINGERPRINT)) != 0)
+        return BOOL_RESULT::TRUE;
+    
+    if (recved < 10) // Minimum to continue
+        return BOOL_RESULT::UNKNOWN;
+
+    // Some final sanity checks
+    if (header[1] != header[9])
+        return BOOL_RESULT::FALSE;
+
+    uint16_t record_size = ntohs(*(uint16_t*)(header + 3));
+    uint16_t hello_size = ntohs(*(uint16_t*)(header + 7));
+
+    if (record_size != hello_size + 4)
+        return BOOL_RESULT::TRUE;
+
+    return BOOL_RESULT::FALSE;
+}
+
+void passFdToService(int fd, const char* path) {
+    int ufd = socket(AF_UNIX, SOCK_STREAM, 0);
+
+    if (ufd == -1)
+        throw errno;
+
+    sockaddr_un addr { AF_UNIX };
+    strcpy(addr.sun_path, path);
+
+    if (connect(ufd, (sockaddr*)&addr, sizeof(sa_family_t) + strlen(path)) != 0)
+        throw errno;
+    
+    msghdr hdr;
+    iovec iov;
+    iov.iov_base = (void*)"";
+    iov.iov_len = 1;
+
+    hdr.msg_iov = &iov;
+    hdr.msg_iovlen = 1;
+    
+    hdr.msg_name = nullptr;
+    hdr.msg_namelen = 0;
+
+    struct {
+        cmsghdr hdr;
+        int fds[1];
+    } msg;
+
+    msg.hdr.cmsg_len = sizeof(msg);
+    msg.hdr.cmsg_level = SOL_SOCKET;
+    msg.hdr.cmsg_type = SCM_RIGHTS;
+
+    msg.fds[0] = fd;
+
+    hdr.msg_control = &msg;
+    hdr.msg_controllen = msg.hdr.cmsg_len;
+    
+    if (sendmsg(ufd, &hdr, 0) < 0)
+        throw errno;
+
+    if (close(ufd) != 0)
+        throw errno;
+}
+
+const char postscreen_path[] = "/var/spool/postfix/private/postscreen";
+
+void passToPostscreen(int fd) {
+    passFdToService(fd, postscreen_path);
+}
+
+const char wrapped_path[] = "/var/spool/postfix/private/wrapped";
+
+void passToWrapped(int fd) {
+    passFdToService(fd, wrapped_path);
+}
+
+void serverLoop() {
+    // Open server socket
+    int sfd = 6; // postfix master predefines this.
+
+    Poll poll{sfd};
+
+    do {
+        Result waitResult = poll.wait();
+        int fd = waitResult.fd;
+
+        if (fd == sfd) {
+            if (waitResult.event == Result::CLOSE)
+                continue;
+
+            int newfd = accept(fd, nullptr, nullptr);
+
+            poll.add(newfd, chrono::steady_clock::now() + 2s);
+            passToPostscreen(newfd);
+        } else {
+            if (waitResult.event == Result::CLOSE) {
+                poll.remove(fd);
+                close(fd);
+                continue;
+            }
+
+            switch (isPregreet(fd)) {
+                case BOOL_RESULT::TRUE:
+                    poll.remove(fd);
+                    close(fd);
+                    break;
+                case BOOL_RESULT::FALSE:
+                    poll.remove(fd);
+                    passToWrapped(fd);
+                    close(fd);
+                    break;
+                default:
+            }
+        }
+    } while (!poll.empty());
+}
