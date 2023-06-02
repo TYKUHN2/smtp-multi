@@ -37,13 +37,13 @@ int deadlineToMillis(PollItem* closest) {
 
 Poll::Poll(int fd) {
     efd = epoll_create(1);
+    items = nullptr;
+    server = fd;
 
     epoll_event registration = {
         EPOLLHUP | EPOLLIN,
         nullptr
     };
-
-    registration.data.fd = fd;
 
     if (epoll_ctl(efd, EPOLL_CTL_ADD, fd, &registration) != 0)
         throw errno;
@@ -56,7 +56,7 @@ void Poll::add(int fd, chrono::steady_clock::time_point deadline) {
         newItem
     };
     
-    registration.data.fd = fd;
+    registration.data.ptr = newItem;
 
     if (epoll_ctl(efd, EPOLL_CTL_ADD, fd, &registration) != 0) {
         delete newItem;
@@ -116,9 +116,11 @@ Result Poll::wait() {
         };
     else {
         auto* triggered = (PollItem*)received.data.ptr;
+
+        int fd = triggered != nullptr ? triggered->fd : server;
         
         return Result {
-            triggered->fd,
+            fd,
             received.events & EPOLLIN != 0 ? Result::READ : Result::CLOSE
         };
     }

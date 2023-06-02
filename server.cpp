@@ -84,19 +84,21 @@ void passFdToService(int fd, const char* path) {
     hdr.msg_name = nullptr;
     hdr.msg_namelen = 0;
 
-    struct {
+    union {
+        unsigned char space[CMSG_SPACE(sizeof(fd))];
         cmsghdr hdr;
-        int fds[1];
-    } msg;
+    } buf;
 
-    msg.hdr.cmsg_len = sizeof(msg);
-    msg.hdr.cmsg_level = SOL_SOCKET;
-    msg.hdr.cmsg_type = SCM_RIGHTS;
+    hdr.msg_control = &buf;
+    hdr.msg_controllen = sizeof(buf.space);
 
-    msg.fds[0] = fd;
+    cmsghdr* msg = CMSG_FIRSTHDR(&hdr);
 
-    hdr.msg_control = &msg;
-    hdr.msg_controllen = msg.hdr.cmsg_len;
+    msg->cmsg_len = CMSG_LEN(sizeof(fd));
+    msg->cmsg_level = SOL_SOCKET;
+    msg->cmsg_type = SCM_RIGHTS;
+
+    *(int*)CMSG_DATA(msg) = fd;
     
     if (sendmsg(ufd, &hdr, 0) < 0)
         throw errno;
@@ -118,7 +120,6 @@ void passToWrapped(int fd) {
 }
 
 void serverLoop() {
-    // Open server socket
     int sfd = 6; // postfix master predefines this.
 
     Poll poll{sfd};
@@ -152,8 +153,13 @@ void serverLoop() {
                     passToWrapped(fd);
                     close(fd);
                     break;
-                default:
+                default: break;
             }
         }
     } while (!poll.empty());
+}
+
+// Currently does nothing, needs to parse args
+int main() {
+    serverLoop();
 }
