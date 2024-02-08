@@ -6,11 +6,27 @@
 #include <unistd.h>
 #include <errno.h>
 #include <sys/un.h>
+#include <netdb.h>
+
+const char ATTR_CLIENT_ADDR[] = "client_address";
+const char ATTR_CLIENT_PORT[] = "client_port";
+const char ATTR_SERVER_ADDR[] = "server_address";
+const char ATTR_SERVER_PORT[] = "server_port";
 
 enum BOOL_RESULT {
     FALSE,
     TRUE,
     UNKNOWN
+};
+
+struct Attr {
+    const char* name = nullptr;
+    char* value = nullptr;
+
+    ~Attr() {
+        delete name;
+        delete value;
+    }
 };
 
 // 0x16 HANDSHAKE 0x03 0x00 SSL 3.0 (Zeroed out minor for shortcutting)
@@ -61,6 +77,28 @@ BOOL_RESULT isPregreet(int fd) {
     return BOOL_RESULT::FALSE;
 }
 
+void writeAttrs(int fd, Attr* list, int listLen) {
+    int bufLen = 0;
+    for (int i = 0; i < listLen; i++) {
+        Attr attr = list[i];
+        bufLen += strlen(attr.name) + strlen(attr.value) + 2;
+    }
+
+    char buf[bufLen];
+    char* pos = buf;
+    for (int i = 0; i < listLen; i++) {
+        Attr attr = list[i];
+
+        strcpy(pos, attr.name);
+        pos += strlen(attr.name) + 1;
+
+        strcpy(pos, attr.value);
+        pos += strlen(attr.value) + 1;
+    }
+
+    send(fd, buf, bufLen, 0);
+}
+
 void sendFdToFd(int tgt, int fd) {
     msghdr hdr;
 
@@ -97,6 +135,46 @@ void sendFdToFd(int tgt, int fd) {
         throw errno;
 }
 
+Attr* getAttributes(int fd) {
+    sockaddr raddr;
+    socklen_t raddrSize = sizeof(raddr);
+
+    getpeername(fd, &raddr, &raddrSize);
+
+    sockaddr laddr;
+    socklen_t laddrSize = sizeof(laddr);
+
+    getsockname(fd, &laddr, &laddrSize);
+
+    Attr* attrs = new Attr[4];
+
+    attrs[0] = {
+        ATTR_CLIENT_ADDR,
+        new char[40]
+    };
+
+    attrs[1] = {
+        ATTR_CLIENT_PORT,
+        new char[6]
+    };
+
+    getnameinfo(&raddr, raddrSize, attrs[0].value, 40, attrs[1].value, 6, NI_NUMERICHOST | NI_NUMERICSERV);
+
+    attrs[2] = {
+        ATTR_SERVER_ADDR,
+        new char[40]
+    };
+
+    attrs[3] = {
+        ATTR_SERVER_PORT,
+        new char[6]
+    };
+
+    getnameinfo(&laddr, laddrSize, attrs[0].value, 40, attrs[1].value, 6, NI_NUMERICHOST | NI_NUMERICSERV);
+
+    return attrs;
+}
+
 void passFdToService(int fd, const char* path) {
     int ufd = socket(AF_UNIX, SOCK_STREAM, 0);
 
@@ -110,6 +188,12 @@ void passFdToService(int fd, const char* path) {
         throw errno;
     
     sendFdToFd(ufd, fd);
+
+    Attr* attrs = getAttributes(fd);
+
+    writeAttrs(fd, attrs, 4);
+
+    delete[] attrs;
 
     if (close(ufd) != 0)
         throw errno;
