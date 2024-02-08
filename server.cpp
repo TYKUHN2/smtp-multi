@@ -24,8 +24,7 @@ struct Attr {
     char* value = nullptr;
 
     ~Attr() {
-        delete name;
-        delete value;
+        delete[] value;
     }
 };
 
