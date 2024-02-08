@@ -79,14 +79,14 @@ BOOL_RESULT isPregreet(int fd) {
 void writeAttrs(int fd, Attr* list, int listLen) {
     int bufLen = 0;
     for (int i = 0; i < listLen; i++) {
-        Attr attr = list[i];
+        Attr& attr = list[i];
         bufLen += strlen(attr.name) + strlen(attr.value) + 2;
     }
 
     char buf[bufLen];
     char* pos = buf;
     for (int i = 0; i < listLen; i++) {
-        Attr attr = list[i];
+        Attr& attr = list[i];
 
         strcpy(pos, attr.name);
         pos += strlen(attr.name) + 1;
@@ -145,31 +145,27 @@ Attr* getAttributes(int fd) {
 
     getsockname(fd, &laddr, &laddrSize);
 
-    Attr* attrs = new Attr[4];
-
-    attrs[0] = {
-        ATTR_CLIENT_ADDR,
-        new char[40]
-    };
-
-    attrs[1] = {
-        ATTR_CLIENT_PORT,
-        new char[6]
+    Attr* attrs = new Attr[4]{
+        {
+            ATTR_CLIENT_ADDR,
+            new char[40]
+        },
+        {
+            ATTR_CLIENT_PORT,
+            new char[6]
+        },
+        {
+            ATTR_SERVER_ADDR,
+            new char[40]
+        },
+        {
+            ATTR_SERVER_PORT,
+            new char[6]
+        }
     };
 
     getnameinfo(&raddr, raddrSize, attrs[0].value, 40, attrs[1].value, 6, NI_NUMERICHOST | NI_NUMERICSERV);
-
-    attrs[2] = {
-        ATTR_SERVER_ADDR,
-        new char[40]
-    };
-
-    attrs[3] = {
-        ATTR_SERVER_PORT,
-        new char[6]
-    };
-
-    getnameinfo(&laddr, laddrSize, attrs[0].value, 40, attrs[1].value, 6, NI_NUMERICHOST | NI_NUMERICSERV);
+    getnameinfo(&laddr, laddrSize, attrs[2].value, 40, attrs[3].value, 6, NI_NUMERICHOST | NI_NUMERICSERV);
 
     return attrs;
 }
@@ -189,7 +185,6 @@ void passFdToService(int fd, const char* path) {
     sendFdToFd(ufd, fd);
 
     Attr* attrs = getAttributes(fd);
-
     writeAttrs(ufd, attrs, 4);
 
     delete[] attrs;
