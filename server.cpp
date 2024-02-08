@@ -191,7 +191,7 @@ void passFdToService(int fd, const char* path) {
 
     Attr* attrs = getAttributes(fd);
 
-    writeAttrs(fd, attrs, 4);
+    writeAttrs(ufd, attrs, 4);
 
     delete[] attrs;
 
