@@ -224,23 +224,24 @@ void serverLoop() {
             int newfd = accept(fd, nullptr, nullptr);
 
             poll.add(newfd, chrono::steady_clock::now() + 2s);
-            passToPostscreen(newfd);
         } else {
-            if (waitResult.event == Result::CLOSE) {
+            if (waitResult.event == Result::CLOSE) { // TODO: Detect if it actually closed and shortcut it.
                 poll.remove(fd);
-                close(fd);
+
+                if (fd != sfd)
+                    passToPostscreen(fd);
+
                 continue;
             }
 
             switch (isPregreet(fd)) {
                 case BOOL_RESULT::TRUE:
                     poll.remove(fd);
-                    close(fd);
+                    passToPostscreen(fd);
                     break;
                 case BOOL_RESULT::FALSE:
                     poll.remove(fd);
                     passToWrapped(fd);
-                    close(fd);
                     break;
                 default: break;
             }
