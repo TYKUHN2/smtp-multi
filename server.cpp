@@ -117,13 +117,13 @@ void sendFdToFd(int tgt, int fd) {
 
     union {
         cmsghdr hdr;
-        unsigned char space[CMSG_SPACE(sizeof(fd))];
+        unsigned char data[CMSG_SPACE(sizeof(fd))];
     } buf;
 
     memset(&buf, 0, sizeof(buf));
 
-    hdr.msg_control = &buf.space;
-    hdr.msg_controllen = sizeof(fd);
+    hdr.msg_control = &buf.data;
+    hdr.msg_controllen = sizeof(buf.data);
 
     cmsghdr* msg = CMSG_FIRSTHDR(&hdr);
 
