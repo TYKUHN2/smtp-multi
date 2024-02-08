@@ -83,7 +83,7 @@ void writeAttrs(int fd, Attr* list, int listLen) {
         bufLen += strlen(attr.name) + strlen(attr.value) + 2;
     }
 
-    char buf[bufLen];
+    char buf[bufLen + 1];
     char* pos = buf;
     for (int i = 0; i < listLen; i++) {
         Attr& attr = list[i];
@@ -95,7 +95,9 @@ void writeAttrs(int fd, Attr* list, int listLen) {
         pos += strlen(attr.value) + 1;
     }
 
-    send(fd, buf, bufLen, 0);
+    buf[bufLen] = 0;
+
+    send(fd, buf, bufLen + 1, 0);
 }
 
 void sendFdToFd(int tgt, int fd) {
