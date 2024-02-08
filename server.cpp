@@ -50,7 +50,7 @@ BOOL_RESULT isPregreet(int fd) {
 
     // Some final sanity checks
     if (header[1] != header[9])
-        return BOOL_RESULT::FALSE;
+        return BOOL_RESULT::TRUE;
 
     uint16_t record_size = ntohs(*(uint16_t*)(header + 3));
     uint16_t hello_size = ntohs(*(uint16_t*)(header + 7));
