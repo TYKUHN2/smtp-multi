@@ -61,6 +61,42 @@ BOOL_RESULT isPregreet(int fd) {
     return BOOL_RESULT::FALSE;
 }
 
+void sendFdToFd(int tgt, int fd) {
+    msghdr hdr;
+
+    memset(&hdr, 0, sizeof(msghdr));
+
+    iovec iov;
+    iov.iov_base = (void*)"";
+    iov.iov_len = 1;
+
+    hdr.msg_iov = &iov;
+    hdr.msg_iovlen = 1;
+    
+    hdr.msg_name = nullptr;
+    hdr.msg_namelen = 0;
+
+    union {
+        cmsghdr hdr;
+        unsigned char space[CMSG_SPACE(sizeof(fd))];
+    } buf;
+
+    memset(&buf, 0, sizeof(buf));
+
+    hdr.msg_control = &buf.space;
+    hdr.msg_controllen = sizeof(fd);
+
+    cmsghdr* msg = CMSG_FIRSTHDR(&hdr);
+
+    msg->cmsg_len = CMSG_LEN(sizeof(fd));
+    msg->cmsg_level = SOL_SOCKET;
+    msg->cmsg_type = SCM_RIGHTS;
+    *(int*)CMSG_DATA(msg) = fd;
+    
+    if (sendmsg(tgt, &hdr, 0) < 0)
+        throw errno;
+}
+
 void passFdToService(int fd, const char* path) {
     int ufd = socket(AF_UNIX, SOCK_STREAM, 0);
 
@@ -73,35 +109,7 @@ void passFdToService(int fd, const char* path) {
     if (connect(ufd, (sockaddr*)&addr, sizeof(sa_family_t) + strlen(path)) != 0)
         throw errno;
     
-    msghdr hdr;
-    iovec iov;
-    iov.iov_base = (void*)"";
-    iov.iov_len = 1;
-
-    hdr.msg_iov = &iov;
-    hdr.msg_iovlen = 1;
-    
-    hdr.msg_name = nullptr;
-    hdr.msg_namelen = 0;
-
-    union {
-        unsigned char space[CMSG_SPACE(sizeof(fd))];
-        cmsghdr hdr;
-    } buf;
-
-    hdr.msg_control = &buf;
-    hdr.msg_controllen = sizeof(buf.space);
-
-    cmsghdr* msg = CMSG_FIRSTHDR(&hdr);
-
-    msg->cmsg_len = CMSG_LEN(sizeof(fd));
-    msg->cmsg_level = SOL_SOCKET;
-    msg->cmsg_type = SCM_RIGHTS;
-
-    *(int*)CMSG_DATA(msg) = fd;
-    
-    if (sendmsg(ufd, &hdr, 0) < 0)
-        throw errno;
+    sendFdToFd(ufd, fd);
 
     if (close(ufd) != 0)
         throw errno;
