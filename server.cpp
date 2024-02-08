@@ -197,6 +197,9 @@ void passFdToService(int fd, const char* path) {
 
     if (close(ufd) != 0)
         throw errno;
+
+    if (close(fd) != 0)
+        throw errno;
 }
 
 const char postscreen_path[] = "/var/spool/postfix/private/postscreen";
